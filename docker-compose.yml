@@ -1,0 +1,133 @@
+version: '3.8'
+
+services:
+  traefik:
+    image: traefik:v3.2
+    container_name: traefik-plugin
+    restart: unless-stopped
+    command:
+      # Enable plugin development mode
+      - "--log.level=DEBUG"
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+
+      # Providers
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--providers.file.watch=true"
+
+      # Entry Points
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+
+      # Enable experimental plugins
+      - "--experimental.plugins.metasyncRatelimit.modulename=github.com/yourusername/traefik-metasync-ratelimit"
+      - "--experimental.plugins.metasyncRatelimit.version=v1.0.0"
+
+      # For local development, use localPlugins instead
+      - "--experimental.localPlugins.metasyncRatelimit.moduleName=github.com/yourusername/traefik-metasync-ratelimit"
+
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080" # Dashboard
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+      # Mount plugin for local development
+      - ../traefik-rate-limiting-extension:/plugins-local/src/github.com/yourusername/traefik-metasync-ratelimit:ro
+
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-changeme}
+
+    networks:
+      - web
+      - internal
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis-plugin
+    restart: unless-stopped
+    command: >
+      redis-server --requirepass ${REDIS_PASSWORD:-changeme} --maxmemory 256mb --maxmemory-policy allkeys-lru
+
+    volumes:
+      - redis-data:/data
+
+    networks:
+      - internal
+
+    healthcheck:
+      test: [ "CMD", "redis-cli", "--raw", "incr", "ping" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Test WordPress service
+  wordpress:
+    image: wordpress:latest
+    container_name: wordpress-plugin-test
+    restart: unless-stopped
+
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:-wordpress}
+      WORDPRESS_DB_NAME: wordpress
+
+    volumes:
+      - wordpress-data:/var/www/html
+
+    networks:
+      - web
+      - internal
+
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web"
+      - "traefik.http.routers.wordpress.rule=Host(`localhost`)"
+      - "traefik.http.routers.wordpress.entrypoints=web"
+      - "traefik.http.services.wordpress.loadbalancer.server.port=80"
+
+      # Apply custom plugin middleware
+      - "traefik.http.routers.wordpress.middlewares=metasync-limit"
+
+    depends_on:
+      - db
+
+  db:
+    image: mysql:8.0
+    container_name: mysql-plugin-test
+    restart: unless-stopped
+
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wordpress
+      MYSQL_PASSWORD: ${DB_PASSWORD:-wordpress}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpassword}
+
+    volumes:
+      - db-data:/var/lib/mysql
+
+    networks:
+      - internal
+
+volumes:
+  redis-data:
+  wordpress-data:
+  db-data:
+
+
+networks:
+  web:
+    name: web
+    driver: bridge
+  internal:
+    name: internal
+    driver: bridge

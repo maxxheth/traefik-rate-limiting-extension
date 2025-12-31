@@ -1,0 +1,240 @@
+http:
+  middlewares:
+    # ============================================
+    # MetaSync REST API Rate Limiting
+    # ============================================
+    metasync-api-strict:
+      plugin:
+        metasyncRatelimit:
+          average: 30
+          burst: 60
+          period: 60  # 30 requests per minute
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 0
+          
+          # Whitelist your server's own IP for internal calls
+          whitelistIPs:
+            - "127.0.0.1/32"
+            - "::1/128"
+            - "10.0.0.0/8"      # Internal Docker network
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2  # Account for Cloudflare + load balancer
+              excludedIPs:
+                - "127.0.0.1/32"
+
+    # ============================================
+    # Search Atlas API Endpoints
+    # ============================================
+    searchatlas-api:
+      plugin:
+        metasyncRatelimit:
+          average: 50
+          burst: 100
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 1
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+    # ============================================
+    # OTTO AI Features (More Lenient)
+    # ============================================
+    otto-api:
+      plugin:
+        metasyncRatelimit:
+          average: 100
+          burst: 200
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 2
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+    # ============================================
+    # Bulk Meta Update Operations (Very Strict)
+    # ============================================
+    metasync-bulk:
+      plugin:
+        metasyncRatelimit:
+          average: 10
+          burst: 20
+          period: 60  # Only 10 bulk operations per minute
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 3
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+    # ============================================
+    # External Importer (Data Import)
+    # ============================================
+    metasync-import:
+      plugin:
+        metasyncRatelimit:
+          average: 5
+          burst: 10
+          period: 60  # Very strict for imports
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 4
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+    # ============================================
+    # Sync History Queries
+    # ============================================
+    metasync-history:
+      plugin:
+        metasyncRatelimit:
+          average: 50
+          burst: 100
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 5
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+    # ============================================
+    # Schema Markup Operations
+    # ============================================
+    metasync-schema:
+      plugin:
+        metasyncRatelimit:
+          average: 30
+          burst: 60
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 6
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 2
+
+  # ============================================
+  # Routers - Map MetaSync Endpoints to Middleware
+  # ============================================
+  routers:
+    # MetaSync REST API v1
+    metasync-api-v1:
+      rule: "PathPrefix(`/wp-json/metasync/v1/`)"
+      middlewares:
+        - metasync-api-strict
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 100
+
+    # Search Atlas API
+    searchatlas-api:
+      rule: "PathPrefix(`/wp-json/searchatlas/`)"
+      middlewares:
+        - searchatlas-api
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 99
+
+    # OTTO endpoints
+    otto-endpoints:
+      rule: "PathPrefix(`/wp-json/metasync/v1/otto/`) || PathPrefix(`/wp-json/searchatlas/otto/`)"
+      middlewares:
+        - otto-api
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 101  # Higher priority than general API
+
+    # Bulk operations
+    metasync-bulk-ops:
+      rule: "PathPrefix(`/wp-json/metasync/v1/bulk/`) || Path(`/wp-admin/admin-ajax.php`) && Query(`action=metasync_bulk_update`)"
+      middlewares:
+        - metasync-bulk
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 102
+
+    # Import operations
+    metasync-import-ops:
+      rule: "PathPrefix(`/wp-json/metasync/v1/import/`) || Path(`/wp-admin/admin-ajax.php`) && Query(`action=metasync_import`)"
+      middlewares:
+        - metasync-import
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 103
+
+    # Sync history
+    metasync-history:
+      rule: "PathPrefix(`/wp-json/metasync/v1/history/`) || PathPrefix(`/wp-json/metasync/v1/sync-history/`)"
+      middlewares:
+        - metasync-history
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 98
+
+    # Schema markup
+    metasync-schema:
+      rule: "PathPrefix(`/wp-json/metasync/v1/schema/`) || Path(`/wp-admin/admin-ajax.php`) && Query(`action=metasync_schema`)"
+      middlewares:
+        - metasync-schema
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 97
+
+    # Admin AJAX for MetaSync (catch-all for MetaSync AJAX actions)
+    metasync-ajax:
+      rule: "Path(`/wp-admin/admin-ajax.php`) && (Query(`action=metasync_*`) || Query(`action=searchatlas_*`))"
+      middlewares:
+        - metasync-api-strict
+      service: wordpress
+      entryPoints:
+        - web
+        - websecure
+      priority: 96
+
+  # ============================================
+  # Services
+  # ============================================
+  services:
+    wordpress:
+      loadBalancer:
+        servers:
+          - url: "http://wordpress:80"
+        healthCheck:
+          path: /wp-admin/admin-ajax.php?action=heartbeat
+          interval: 30s
+          timeout: 5s

@@ -1,0 +1,18 @@
+# Traefik Plugin Metadata
+displayName: "MetaSync Advanced Rate Limiter"
+type: middleware
+import: github.com/yourusername/traefik-metasync-ratelimit
+
+summary: "Advanced rate limiting middleware for WordPress/MetaSync with Redis backend, IP whitelisting, and header-based limiting"
+
+testData:
+  average: 100
+  burst: 200
+  period: 60
+  redisAddress: "localhost:6379"
+  redisPassword: ""
+  whitelistIPs:
+    - "192.168.1.100"
+  sourceCriterion:
+    ipStrategy:
+      depth: 1

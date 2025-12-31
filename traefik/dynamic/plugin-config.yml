@@ -1,0 +1,161 @@
+http:
+  middlewares:
+    # ============================================
+    # Custom MetaSync Rate Limiter Plugin
+    # ============================================
+    metasync-limit:
+      plugin:
+        metasyncRatelimit:
+          # Rate limiting parameters
+          average: 30
+          burst: 60
+          period: 60  # 30 requests per minute
+          
+          # Redis configuration
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 0
+          redisConnectionTimeout: 5
+          
+          # IP Whitelisting (bypass rate limiting)
+          whitelistIPs:
+            - "192.168.1.100"      # Your admin IP
+            - "10.0.0.0/8"         # Internal network
+            - "172.16.0.0/12"      # Docker networks
+          
+          # Source criterion (how to identify clients)
+          sourceCriterion:
+            ipStrategy:
+              depth: 2             # Account for Cloudflare + load balancer
+              excludedIPs:
+                - "127.0.0.1/32"
+                - "::1/128"
+
+    # ============================================
+    # API Key-Based Rate Limiting
+    # ============================================
+    api-key-limit:
+      plugin:
+        metasyncRatelimit:
+          average: 100
+          burst: 200
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 1
+          
+          # Rate limit by API key header
+          sourceCriterion:
+            requestHeaderName: "X-API-Key"
+            secure: true  # Hash the API key in Redis
+
+    # ============================================
+    # Strict Login Protection
+    # ============================================
+    login-limit:
+      plugin:
+        metasyncRatelimit:
+          average: 5
+          burst: 10
+          period: 300  # 5 attempts per 5 minutes
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 2
+          
+          whitelistIPs:
+            - "192.168.1.100"  # Admin IP never rate limited
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 1
+
+    # ============================================
+    # WP-Cron Protection
+    # ============================================
+    cron-limit:
+      plugin:
+        metasyncRatelimit:
+          average: 2
+          burst: 3
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 3
+          
+          sourceCriterion:
+            ipStrategy:
+              depth: 1
+
+    # ============================================
+    # Host-Based Rate Limiting
+    # ============================================
+    host-limit:
+      plugin:
+        metasyncRatelimit:
+          average: 1000
+          burst: 2000
+          period: 60
+          
+          redisAddress: "redis:6379"
+          redisPassword: "${REDIS_PASSWORD}"
+          redisDB: 4
+          
+          # Rate limit by hostname
+          sourceCriterion:
+            requestHost: true
+
+  # ============================================
+  # Routers
+  # ============================================
+  routers:
+    # MetaSync API with custom plugin
+    metasync-api:
+      rule: "PathPrefix(`/wp-json/metasync/`) || PathPrefix(`/wp-json/searchatlas/`)"
+      middlewares:
+        - metasync-limit
+      service: wordpress
+      entryPoints:
+        - web
+      priority: 100
+
+    # API endpoints with key-based limiting
+    api-with-key:
+      rule: "PathPrefix(`/api/`) && HeadersRegexp(`X-API-Key`, `.+`)"
+      middlewares:
+        - api-key-limit
+      service: wordpress
+      entryPoints:
+        - web
+      priority: 95
+
+    # Login protection
+    wp-login:
+      rule: "Path(`/wp-login.php`)"
+      middlewares:
+        - login-limit
+      service: wordpress
+      entryPoints:
+        - web
+      priority: 90
+
+    # WP-Cron
+    wp-cron:
+      rule: "Path(`/wp-cron.php`)"
+      middlewares:
+        - cron-limit
+      service: wordpress
+      entryPoints:
+        - web
+      priority: 85
+
+  # ============================================
+  # Services
+  # ============================================
+  services:
+    wordpress:
+      loadBalancer:
+        servers:
+          - url: "http://wordpress:80"
